@@ -306,6 +306,31 @@ User-level `~/.codex/config.toml` hooks work across projects. Project `.codex/co
 grrr init --format codex --appId Sideband --gate "sideband hook notify"
 ```
 
+### Antigravity integration
+
+growlrrr can also generate Antigravity `hooks.json` configuration for native macOS notifications:
+
+```bash
+grrr init --format antigravity
+```
+
+`agy` is available as an alias for `antigravity`. To route the hooks through an existing custom growlrrr app, include its app ID:
+
+```bash
+grrr init --format antigravity --appId MyAppName
+```
+
+Copy the output into your project's `.agents/hooks.json` or global `~/.gemini/config/hooks.json` (or merge the `"growlrrr"` key into an existing `hooks.json`). This configures two hooks:
+
+- **Stop** — runs `grrr hook notify --antigravity` when execution stops. It reads the latest assistant response from the hook's `transcriptPath`, skips stops cancelled by the user (`USER_CANCELED`) or waiting on background tasks (`fullyIdle: false`), and writes the JSON response Antigravity expects on stdout
+- **PreInvocation** — runs `grrr hook dismiss --antigravity` before the model runs, dismissing outstanding notifications and notifying application adapters on the first invocation of each turn (`invocationNum: 0`)
+
+`--gate` works the same way as for Claude Code and Codex (see [Gating notifications](#gating-notifications)):
+
+```bash
+grrr init --format antigravity --appId Sideband --gate "sideband hook notify"
+```
+
 #### Hook Options
 
 `grrr hook notify` accepts options to customize behavior:
@@ -315,6 +340,7 @@ grrr init --format codex --appId Sideband --gate "sideband hook notify"
 | `--title`, `-t` | Notification title | `Growlrrr` |
 | `--message`, `-m` | Notification message; when set, stdin JSON is optional | _(from hook JSON)_ |
 | `--codex` | The hook is run by Codex: the notification text names Codex instead of Claude | `false` |
+| `--antigravity` | The hook is run by Antigravity: parses its camelCase hook JSON, reads `transcriptPath`, and writes a JSON response to stdout (also accepted by `grrr hook dismiss`) | `false` |
 | `--sound` | Sound: `default`, `none`, or system sound name | `default` |
 | `--appId` | Use a custom app (create with `grrr apps add`) | _(none)_ |
 | `--reactivate` / `--no-reactivate` | Reactivate terminal on click | `--reactivate` |

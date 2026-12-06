@@ -4,11 +4,11 @@ Clicking a notification sent by an agent that T3 Code runs opens the thread the 
 
 A hook notification also names the thread: the thread's title is the notification's subtitle, where notifications from elsewhere say "Claude is waiting for your input".
 
-The Claude Code and Codex hook integrations described in the main README work unchanged for agents run by T3 Code.
+The Claude Code, Codex, and Antigravity hook integrations described in the main README work unchanged for agents run by T3 Code.
 
 ## How it works
 
-Claude Code inherits its T3 thread id in `T3CODE_THREAD_ID`. T3 Code gives Codex that variable through `shell_environment_policy.set`, but Codex does not pass that setting to hook commands ([upstream issue](https://github.com/openai/codex/issues/40325)). Codex hooks instead provide their Codex `session_id` on stdin.
+Claude Code and Antigravity inherit their T3 thread id in `T3CODE_THREAD_ID`. T3 Code gives Codex that variable through `shell_environment_policy.set`, but Codex does not pass that setting to hook commands ([upstream issue](https://github.com/openai/codex/issues/40325)). Codex hooks instead provide their Codex `session_id` on stdin.
 
 growlrrr recognises T3 Code through `T3CODE_THREAD_ID`, `T3CODE_CLI_PATH`, or Codex's `CODEX_INTERNAL_ORIGINATOR_OVERRIDE=T3`. When the thread id is absent, `T3CodeAdapter` matches the hook's session id against T3's local provider-thread records. It reads `$T3CODE_HOME/userdata/statev2.sqlite` (default `~/.t3/userdata/statev2.sqlite`) with the system SQLite CLI in read-only mode. The matching value is `nativeThreadRef.nativeId` in `orchestration_v2_projection_provider_threads.payload_json`; `provider_session_id` identifies the shared Codex app-server and cannot identify a conversation. growlrrr requires one distinct app thread and never guesses from the working directory.
 
@@ -20,7 +20,7 @@ If the state cannot be read, the mapping is ambiguous, or the thread cannot be l
 
 ## Thread title
 
-The same `t3 thread show` output carries the thread's title, which `grrr hook notify` shows as the notification's subtitle. One lookup serves both the click and the title. This applies to Claude Code and Codex alike, and also with `--no-reactivate`, `--message`, and custom apps.
+The same `t3 thread show` output carries the thread's title, which `grrr hook notify` shows as the notification's subtitle. One lookup serves both the click and the title. This applies to Claude Code, Codex, and Antigravity alike, and also with `--no-reactivate`, `--message`, and custom apps.
 
 The thread title takes the place of the line that says the agent is waiting. A permission request keeps its own subtitle, such as "Claude needs permission: Bash", and so does an event that carries its own title. A thread without a title, or one that cannot be looked up, leaves the notification as it would be outside T3 Code.
 

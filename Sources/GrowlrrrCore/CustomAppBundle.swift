@@ -342,8 +342,14 @@ public enum CustomAppBundle {
             .appendingPathComponent("growlrrr")
     }
 
-    /// Run a notification using a custom app bundle
-    public static func runNotification(appName: String, iconPath: String?, arguments: [String]) throws {
+    /// Run a notification using a custom app bundle and return its exit status
+    /// instead of terminating the current process.
+    public static func runNotificationProcess(
+        appName: String,
+        iconPath: String?,
+        arguments: [String],
+        suppressStandardOutput: Bool = false
+    ) throws -> Int32 {
         let executablePath = try ensureBundle(appName: appName, iconPath: iconPath)
 
         // Filter out --appId and --appIcon from arguments
@@ -354,13 +360,23 @@ public enum CustomAppBundle {
         process.executableURL = executablePath
         process.arguments = filteredArgs
         process.standardInput = FileHandle.standardInput
-        process.standardOutput = FileHandle.standardOutput
+        process.standardOutput = suppressStandardOutput ? FileHandle.standardError : FileHandle.standardOutput
         process.standardError = FileHandle.standardError
 
         try process.run()
         process.waitUntilExit()
 
-        exit(process.terminationStatus)
+        return process.terminationStatus
+    }
+
+    /// Run a notification using a custom app bundle
+    public static func runNotification(appName: String, iconPath: String?, arguments: [String]) throws {
+        let status = try runNotificationProcess(
+            appName: appName,
+            iconPath: iconPath,
+            arguments: arguments
+        )
+        exit(status)
     }
 
     // MARK: - Bundle ID Resolution
