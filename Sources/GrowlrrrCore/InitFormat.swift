@@ -5,6 +5,8 @@ public enum InitFormat {
       return "claude"
     case "codex":
       return "codex"
+    case "antigravity", "agy":
+      return "antigravity"
     default:
       return nil
     }
@@ -79,6 +81,31 @@ public enum InitFormat {
       type = "command"
       command = "grrr hook dismiss\(appArgument)"
       timeout = 30
+      """
+  }
+
+  public static func antigravityHooksJSON(appId: String? = nil, gate: String? = nil) -> String {
+    let appArgument = customAppArgument(appId) + gateArgument(gate)
+
+    return """
+      {
+        "growlrrr": {
+          "Stop": [
+            {
+              "type": "command",
+              "command": "grrr hook notify --antigravity\(appArgument)",
+              "timeout": 30
+            }
+          ],
+          "PreInvocation": [
+            {
+              "type": "command",
+              "command": "grrr hook dismiss --antigravity\(appArgument)",
+              "timeout": 30
+            }
+          ]
+        }
+      }
       """
   }
 

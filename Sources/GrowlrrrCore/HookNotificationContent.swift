@@ -42,25 +42,63 @@ public struct HookNotificationContent: Equatable {
 public enum HookAgent {
   case claudeCode
   case codex
+  case antigravity
 
   var name: String {
     switch self {
     case .claudeCode: return "Claude"
     case .codex: return "Codex"
+    case .antigravity: return "Antigravity"
     }
   }
 }
 
 public enum HookNotificationContentResolver {
   /// Turns the JSON an agent pipes to a hook into notification text.
-  public static func content(from json: [String: Any], agent: HookAgent) -> HookNotificationContent {
-    let sessionId = string(json["session_id"])
+  public static func content(
+    from json: [String: Any],
+    agent: HookAgent,
+    transcriptMessageReader: (String) -> String? = AntigravityHook.lastAssistantMessage(atPath:)
+  ) -> HookNotificationContent {
+    let sessionId =
+      agent == .antigravity
+      ? AntigravityHook.sessionId(from: json)
+      : string(json["session_id"])
+    let eventName =
+      agent == .antigravity
+      ? AntigravityHook.eventName(from: json)
+      : string(json["hook_event_name"])
     let waiting = "\(agent.name) is waiting for your input"
 
-    switch string(json["hook_event_name"]) {
+    switch eventName {
     case "Stop":
+      if agent == .antigravity, string(json["terminationReason"]) == "ERROR" {
+        let errorHeading = "\(agent.name) stopped with an error"
+        if let errorMessage = string(json["error"]) {
+          return HookNotificationContent(
+            eventSubtitle: nil,
+            waitingSubtitle: errorHeading,
+            message: truncated(errorMessage),
+            sessionId: sessionId
+          )
+        }
+        if let lastAssistantMessage = lastAssistantMessage(
+          from: json, agent: agent, transcriptMessageReader: transcriptMessageReader)
+        {
+          return HookNotificationContent(
+            eventSubtitle: nil,
+            waitingSubtitle: errorHeading,
+            message: truncated(lastAssistantMessage),
+            sessionId: sessionId
+          )
+        }
+        return HookNotificationContent(message: errorHeading, sessionId: sessionId)
+      }
+
       // The turn ended: show what the agent last said.
-      if let lastAssistantMessage = string(json["last_assistant_message"]) {
+      if let lastAssistantMessage = lastAssistantMessage(
+        from: json, agent: agent, transcriptMessageReader: transcriptMessageReader)
+      {
         return HookNotificationContent(
           eventSubtitle: nil,
           waitingSubtitle: waiting,
@@ -97,6 +135,20 @@ public enum HookNotificationContentResolver {
     }
   }
 
+  private static func lastAssistantMessage(
+    from json: [String: Any],
+    agent: HookAgent,
+    transcriptMessageReader: (String) -> String?
+  ) -> String? {
+    if let inline = string(json["last_assistant_message"]) {
+      return inline
+    }
+    guard agent == .antigravity, let transcriptPath = string(json["transcriptPath"]) else {
+      return nil
+    }
+    return transcriptMessageReader(transcriptPath).flatMap(string)
+  }
+
   private static func permissionSubtitle(agent: HookAgent, toolName: String?) -> String {
     guard let toolName else {
       return "\(agent.name) needs permission"
@@ -122,7 +174,8 @@ public enum HookNotificationContentResolver {
   }
 
   private static func truncated(_ value: String, maxLength: Int = 240) -> String {
-    let singleLine = value
+    let singleLine =
+      value
       .replacingOccurrences(of: "\n", with: " ")
       .replacingOccurrences(of: "\t", with: " ")
       .trimmingCharacters(in: .whitespacesAndNewlines)

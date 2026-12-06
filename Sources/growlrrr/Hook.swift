@@ -8,7 +8,7 @@ extension Growlrrr {
     struct Hook: ParsableCommand {
         static let configuration = CommandConfiguration(
             commandName: "hook",
-            abstract: "Commands designed for use as tool hooks (e.g. Claude Code)",
+            abstract: "Commands designed for use as agent hooks (Claude Code, Codex, Antigravity)",
             subcommands: [Notify.self, Dismiss.self]
         )
 
@@ -58,6 +58,9 @@ extension Growlrrr.Hook {
         @Flag(name: .long, help: "The hook is run by Codex: name Codex, not Claude, in the notification text")
         var codex: Bool = false
 
+        @Flag(name: .long, help: "The hook is run by Antigravity: parse its hook JSON and write a JSON response to stdout")
+        var antigravity: Bool = false
+
         @Option(
             name: .long,
             help: ArgumentHelp(
@@ -65,8 +68,15 @@ extension Growlrrr.Hook {
                 discussion: "Runs through /bin/sh -c with this command's stdin piped to it. Its stdout is diverted to stderr."))
         var gate: String?
 
+        func validate() throws {
+            if codex && antigravity {
+                throw ValidationError("Cannot combine --codex and --antigravity")
+            }
+        }
+
         func run() async throws {
             var adapterContext = AdapterContext.live()
+            let agent: HookAgent = antigravity ? .antigravity : (codex ? .codex : .claudeCode)
 
             // Read stdin up front so the gate sees the same bytes we do.
             // See HookStdinPolicy for when --message lets us skip it.
@@ -79,9 +89,23 @@ extension Growlrrr.Hook {
                 stdinData = Data()
             }
 
+            let preParsedJSON =
+                stdinData.isEmpty
+                ? nil
+                : (try? JSONSerialization.jsonObject(with: stdinData) as? [String: Any])
+            var antigravityEventName =
+                antigravity ? preParsedJSON.flatMap(AntigravityHook.eventName(from:)) : nil
+
+            func emitAntigravityResponse() {
+                guard antigravity else { return }
+                print(AntigravityHook.stdoutResponse(forNotifyEvent: antigravityEventName))
+                fflush(stdout)
+            }
+
             // The gate runs once, here, before any --appId re-execution; the
             // inner invocation is a plain `send` and never sees --gate.
             if let gate, !Growlrrr.Hook.passesGate(gate, input: stdinData) {
+                emitAntigravityResponse()
                 return
             }
 
@@ -90,9 +114,14 @@ extension Growlrrr.Hook {
                 // If a gate required stdin, retain its session even when
                 // the message body was overridden. Without a gate,
                 // --message deliberately does not read stdin.
-                let json = try? JSONSerialization.jsonObject(with: stdinData) as? [String: Any]
-                content = HookNotificationContent(
-                    message: message, sessionId: json?["session_id"] as? String)
+                if antigravity, let preParsedJSON, !AntigravityHook.shouldNotify(from: preParsedJSON) {
+                    emitAntigravityResponse()
+                    return
+                }
+                let sessionId = preParsedJSON.flatMap {
+                    antigravity ? AntigravityHook.sessionId(from: $0) : ($0["session_id"] as? String)
+                }
+                content = HookNotificationContent(message: message, sessionId: sessionId)
             } else {
                 // HookNotificationContentResolver turns the hook's JSON into
                 // the notification text, the same way for every agent.
@@ -107,8 +136,15 @@ extension Growlrrr.Hook {
                         throw ExitCode(1)
                     }
 
-                    content = HookNotificationContentResolver.content(
-                        from: json, agent: codex ? .codex : .claudeCode)
+                    if antigravity {
+                        antigravityEventName = AntigravityHook.eventName(from: json)
+                        guard AntigravityHook.shouldNotify(from: json) else {
+                            emitAntigravityResponse()
+                            return
+                        }
+                    }
+
+                    content = HookNotificationContentResolver.content(from: json, agent: agent)
                 } catch let error as ExitCode {
                     throw error
                 } catch {
@@ -131,7 +167,10 @@ extension Growlrrr.Hook {
 
             adapterContext.hookSessionId = stdinSessionId
             let adapters = ApplicationAdapters()
-            guard adapters.shouldNotify(in: adapterContext) else { return }
+            guard adapters.shouldNotify(in: adapterContext) else {
+                emitAntigravityResponse()
+                return
+            }
             // An application that names its conversations, such as by a
             // thread title, gets that name in place of the waiting line.
             let subtitle = content.subtitle(
@@ -158,15 +197,22 @@ extension Growlrrr.Hook {
                 args += ["--appId", appId, resolvedMessage]
 
                 do {
-                    try CustomAppBundle.runNotification(
+                    let status = try CustomAppBundle.runNotificationProcess(
                         appName: appId,
                         iconPath: nil,
-                        arguments: args
+                        arguments: args,
+                        suppressStandardOutput: antigravity
                     )
+                    guard status == 0 else {
+                        throw ExitCode(status)
+                    }
+                } catch let error as ExitCode {
+                    throw error
                 } catch {
                     fputs("Error running from custom app: \(error.localizedDescription)\n", stderr)
                     throw ExitCode(1)
                 }
+                emitAntigravityResponse()
                 return
             }
 
@@ -204,7 +250,7 @@ extension Growlrrr.Hook {
             await MainActor.run {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
             }
-
+            emitAntigravityResponse()
         }
     }
 }
@@ -221,6 +267,9 @@ extension Growlrrr.Hook {
         @Option(name: .customLong("appId"), help: "Custom app to clear from")
         var appId: String?
 
+        @Flag(name: .long, help: "The hook is run by Antigravity: parse its hook JSON and write a JSON response to stdout")
+        var antigravity: Bool = false
+
         @Option(
             name: .long,
             help: ArgumentHelp(
@@ -234,20 +283,38 @@ extension Growlrrr.Hook {
             // into.
             var adapterContext = AdapterContext.live()
 
-            // Claude Code pipes hook JSON on stdin; skip it when run from a
+            func emitAntigravityResponse() {
+                guard antigravity else { return }
+                print(AntigravityHook.dismissStdoutResponse)
+                fflush(stdout)
+            }
+
+            // Agent hosts pipe hook JSON on stdin; skip it when run from a
             // terminal so a manual invocation doesn't block waiting for EOF.
             var stdinData = Data()
+            var stdinJSON: [String: Any]? = nil
             var stdinSessionId: String? = nil
             if isatty(STDIN_FILENO) == 0 {
                 stdinData = FileHandle.standardInput.readDataToEndOfFile()
                 if let json = try? JSONSerialization.jsonObject(with: stdinData) as? [String: Any] {
-                    stdinSessionId = json["session_id"] as? String
+                    stdinJSON = json
+                    stdinSessionId = antigravity
+                        ? AntigravityHook.sessionId(from: json)
+                        : (json["session_id"] as? String)
                 }
+            }
+
+            // Antigravity's PreInvocation fires before every model call in a
+            // turn; only the first invocation corresponds to a submitted prompt.
+            if antigravity, let stdinJSON, !AntigravityHook.shouldDismiss(from: stdinJSON) {
+                emitAntigravityResponse()
+                return
             }
 
             // The gate runs once, here; the --appId path below execs a plain
             // `clear` in the custom bundle and never sees --gate.
             if let gate, !Growlrrr.Hook.passesGate(gate, input: stdinData) {
+                emitAntigravityResponse()
                 return
             }
 
@@ -285,6 +352,7 @@ extension Growlrrr.Hook {
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
                 }
             }
+            emitAntigravityResponse()
         }
     }
 }

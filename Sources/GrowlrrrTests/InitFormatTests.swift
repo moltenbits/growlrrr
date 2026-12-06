@@ -13,6 +13,9 @@ final class InitFormatTests: XCTestCase {
 
   func testCanonicalFormatNameRecognizesCodexAndRejectsUnknownFormats() {
     XCTAssertEqual(InitFormat.canonicalName(for: "codex"), "codex")
+    XCTAssertEqual(InitFormat.canonicalName(for: "antigravity"), "antigravity")
+    XCTAssertEqual(InitFormat.canonicalName(for: "agy"), "antigravity")
+    XCTAssertEqual(InitFormat.canonicalName(for: "AGY"), "antigravity")
     XCTAssertNil(InitFormat.canonicalName(for: "unknown"))
   }
 
@@ -54,6 +57,42 @@ final class InitFormatTests: XCTestCase {
     XCTAssertTrue(output.contains(#"command = "grrr hook notify --codex --appId Codex""#))
     XCTAssertTrue(output.contains(#"command = "grrr hook dismiss --appId Codex""#))
   }
+
+  func testAntigravityFormatOutputsValidHooksJSON() throws {
+    let output = InitFormat.antigravityHooksJSON()
+
+    let json = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+    let growlrrr = try XCTUnwrap(json["growlrrr"] as? [String: Any])
+    let stop = try XCTUnwrap(growlrrr["Stop"] as? [[String: Any]])
+    let preInvocation = try XCTUnwrap(growlrrr["PreInvocation"] as? [[String: Any]])
+
+    XCTAssertEqual(stop.count, 1)
+    XCTAssertEqual(stop.first?["type"] as? String, "command")
+    XCTAssertEqual(stop.first?["command"] as? String, "grrr hook notify --antigravity")
+    XCTAssertEqual(stop.first?["timeout"] as? Int, 30)
+
+    XCTAssertEqual(preInvocation.count, 1)
+    XCTAssertEqual(preInvocation.first?["type"] as? String, "command")
+    XCTAssertEqual(preInvocation.first?["command"] as? String, "grrr hook dismiss --antigravity")
+    XCTAssertEqual(preInvocation.first?["timeout"] as? Int, 30)
+  }
+
+  func testAntigravityFormatTargetsCustomApp() throws {
+    let output = InitFormat.antigravityHooksJSON(appId: "Antigravity")
+
+    let json = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+    let growlrrr = try XCTUnwrap(json["growlrrr"] as? [String: Any])
+    let stop = try XCTUnwrap(growlrrr["Stop"] as? [[String: Any]])
+    let preInvocation = try XCTUnwrap(growlrrr["PreInvocation"] as? [[String: Any]])
+
+    XCTAssertEqual(
+      stop.first?["command"] as? String, "grrr hook notify --antigravity --appId Antigravity")
+    XCTAssertEqual(
+      preInvocation.first?["command"] as? String,
+      "grrr hook dismiss --antigravity --appId Antigravity")
+  }
 }
 
 // MARK: - Gate option
@@ -61,8 +100,10 @@ final class InitFormatTests: XCTestCase {
 final class InitFormatGateTests: XCTestCase {
   func testClaudeCodeFormatWithoutGateIsUnchanged() {
     XCTAssertEqual(InitFormat.claudeCodeHooksJSON(gate: nil), InitFormat.claudeCodeHooksJSON())
+    XCTAssertEqual(InitFormat.antigravityHooksJSON(gate: nil), InitFormat.antigravityHooksJSON())
     XCTAssertFalse(InitFormat.claudeCodeHooksJSON().contains("--gate"))
     XCTAssertFalse(InitFormat.codexConfigTOML().contains("--gate"))
+    XCTAssertFalse(InitFormat.antigravityHooksJSON().contains("--gate"))
   }
 
   func testClaudeCodeFormatPutsGateOnEveryHookLine() {
@@ -131,6 +172,33 @@ final class InitFormatGateTests: XCTestCase {
 
     let codex = InitFormat.codexConfigTOML(gate: "echo it's")
     XCTAssertTrue(codex.contains(#"--gate 'echo it'\\''s'"#), codex)
+
+    let antigravity = InitFormat.antigravityHooksJSON(gate: "echo it's")
+    let agyJSON = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: Data(antigravity.utf8)) as? [String: Any])
+    let growlrrr = try XCTUnwrap(agyJSON["growlrrr"] as? [String: Any])
+    let agyStop = try XCTUnwrap(growlrrr["Stop"] as? [[String: Any]])
+    XCTAssertEqual(
+      agyStop.first?["command"] as? String,
+      #"grrr hook notify --antigravity --gate 'echo it'\''s'"#)
+  }
+
+  func testAntigravityFormatPutsGateOnEveryHookLine() throws {
+    let output = InitFormat.antigravityHooksJSON(
+      appId: "Sideband", gate: "sideband hook notify")
+
+    let json = try XCTUnwrap(
+      try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+    let growlrrr = try XCTUnwrap(json["growlrrr"] as? [String: Any])
+    let stop = try XCTUnwrap(growlrrr["Stop"] as? [[String: Any]])
+    let preInvocation = try XCTUnwrap(growlrrr["PreInvocation"] as? [[String: Any]])
+
+    XCTAssertEqual(
+      stop.first?["command"] as? String,
+      "grrr hook notify --antigravity --appId Sideband --gate 'sideband hook notify'")
+    XCTAssertEqual(
+      preInvocation.first?["command"] as? String,
+      "grrr hook dismiss --antigravity --appId Sideband --gate 'sideband hook notify'")
   }
 
   func testGateWithControlCharactersProducesValidJSON() throws {
